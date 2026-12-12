@@ -58,6 +58,9 @@ h3{margin:18px 0 8px;font-size:13px;letter-spacing:.08em;text-transform:uppercas
 .stats button.sub.on{background:#fff;color:#000}
 .help{background:#141416;border:1px solid var(--red);border-radius:12px;padding:12px 14px;margin:8px 0;font-size:14px}.help ol{margin:6px 0 10px 18px;padding:0}.help li{margin:4px 0}.pc.subtarget{border-color:#fff}
 a.lnk{display:block;text-align:center;padding:14px;margin:8px 0;border:1px solid var(--line);border-radius:12px;color:#fff;text-decoration:none;font-weight:700;background:var(--card2)}a.it{color:#fff;text-decoration:none}tr.onfl td{background:#2a0a0d}
+tr.grp td{background:var(--card2);font-size:10px;font-weight:800;letter-spacing:.12em;color:#ff2a35;text-align:left;padding:5px 8px}tr.grp.b td{color:var(--mut)}
+tr.oc td{background:#2a0a0d;border-bottom:1px solid #4a1418}tr.oc td:first-child{border-left:3px solid #ff2a35}tr.oc td:last-child{border-right:3px solid #ff2a35}
+tr.oc.l td{border-bottom:3px solid #ff2a35}
 .hdr .tsw{background:none;border:0;padding:0;min-height:0;font:inherit;font-weight:700;font-size:17px;color:inherit;text-align:left;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.pc.subsel{border-color:#fff;background:#3a1014}.rr2{display:grid;grid-template-columns:1fr 92px 92px;gap:8px;align-items:center;margin:6px 0}.rr2 span{font-weight:700}
 .hint{padding:6px 16px 0;font-size:12px;color:var(--mut);max-width:640px;margin:0 auto}
 .floor{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 14px 0;max-width:640px;margin:0 auto}
@@ -693,8 +696,14 @@ function boxOf(g){
   const T=totals(g),M=minutes(g);
   return g.roster.slice().sort(byNum).map(p=>{const t=T[p.id];return {n:p.num,nm:dn(p.name),pts:t.pts,ast:t.ast,to:t.to,stl:t.stl,reb:t.reb,blk:t.blk,pf:t.pf,min:mins(M[p.id]),on:g.floor.includes(p.id)};});
 }
+function clockDoc(g){
+  // time left in this period, so the live page can count down on its own
+  if(g.done||g.needLineup||!(g.clock&&(g.clock.run||g.clock.el>0||(g.cu&&g.cu[g.q]))))return null;
+  const rem=Math.max(0,perLen(g,g.q)*1000-elapsedMs(g));
+  return {rem:Math.round(rem),run:!!g.clock.run};
+}
 function gameDoc(g,me){
-  return clean({owner:me,teamId:g.cloud.tid,teamName:g.teamName,grade:g.grade||"",opp:g.opp||"",us:usScore(g),them:g.oppScore||0,q:g.q,fmt:g.fmt||"q",periods:periods(g),plen:g.plen||7,ot:g.ot||[],assign:g.assign||null,done:!!g.done,date:g.date,needLineup:!!g.needLineup,floorSize:g.floorSize,floorIds:g.floor,qStart:g.qStart,roster:g.roster.map(p=>({id:p.id,n:p.num,nm:dn(p.name)})),box:boxOf(g)});
+  return clean({owner:me,teamId:g.cloud.tid,teamName:g.teamName,grade:g.grade||"",opp:g.opp||"",us:usScore(g),them:g.oppScore||0,q:g.q,fmt:g.fmt||"q",periods:periods(g),plen:g.plen||7,ot:g.ot||[],assign:g.assign||null,done:!!g.done,date:g.date,needLineup:!!g.needLineup,floorSize:g.floorSize,floorIds:g.floor,qStart:g.qStart,clk:clockDoc(g),roster:g.roster.map(p=>({id:p.id,n:p.num,nm:dn(p.name)})),box:boxOf(g)});
 }
 
 /* ----- syncing (local copy is always the source of truth; the cloud mirrors it) ----- */
@@ -875,7 +884,7 @@ async function doJoin(str){
 /* ----- public viewer pages (no sign-in needed) ----- */
 function startView(){
   if(!fbInit()){V.loaded=true;render();return;}
-  fs.collection("games").doc(V.gid).onSnapshot(s=>{V.doc=s.exists?s.data():null;V.tid=V.doc?V.doc.teamId:null;V.loaded=true;render();},()=>{V.loaded=true;render();});
+  fs.collection("games").doc(V.gid).onSnapshot(s=>{V.doc=s.exists?s.data():null;V.tid=V.doc?V.doc.teamId:null;V.loaded=true;V.at=Date.now();render();},()=>{V.loaded=true;render();});
 }
 function loadTeam(){
   if(!fbInit()){V.loaded=true;render();return;}
@@ -899,20 +908,41 @@ async function loadSeason(){
 }
 const viewHdr=(t,s)=>hdr(t,s);
 const ftime=d=>d&&d.toDate?d.toDate().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"";
+function fmtClk(ms){const s=Math.ceil(Math.max(0,ms)/1000);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");}
+function viewClock(d){
+  if(!d||d.done||!d.clk)return null;
+  const rem=d.clk.run?d.clk.rem-(Date.now()-(V.at||Date.now())):d.clk.rem;
+  return {rem:Math.max(0,rem),run:d.clk.run};
+}
+setInterval(()=>{
+  if(view!=="vgame"||!V.doc)return;
+  const el=document.getElementById("vclk"),ck=viewClock(V.doc);
+  if(!el||!ck)return;
+  el.textContent=fmtClk(ck.rem);
+  if(ck.run&&ck.rem<=0)render();
+},500);
 function vVgame(){
   const d=V.doc;
   const foot=`<div style="margin-top:14px">${V.tid?`<a class="lnk" href="${BASE}?t=${esc(V.tid)}">All games &amp; season stats</a>`:""}<a class="lnk" href="${BASE}">Open the stat tracker</a></div>`;
   if(!V.loaded)return viewHdr("Loading…","")+`<div class="pad"><div class="hint" style="padding:0">Loading game…</div></div>`;
   if(!d)return viewHdr("Game not available","")+`<div class="pad"><div class="help">This game isn't available. It may have been removed, or you may be offline.</div>${foot}</div>`;
   const r=d.us>d.them?"W":d.us<d.them?"L":"T";
-  const rows=(d.box||[]).map(p=>`<tr class="${p.on&&!d.done?"onfl":""}"><td>${esc(p.n)}</td><td class="nm">${esc(p.nm)}</td><td><b>${p.pts}</b></td><td>${p.ast}</td><td>${p.to}</td><td>${p.stl}</td><td>${p.reb}</td><td>${p.blk}</td><td>${p.pf}</td><td>${p.min}</td></tr>`).join("");
+  const row=(p,c)=>`<tr class="${c||""}"><td>${esc(p.n)}</td><td class="nm">${esc(p.nm)}</td><td><b>${p.pts}</b></td><td>${p.ast}</td><td>${p.to}</td><td>${p.stl}</td><td>${p.reb}</td><td>${p.blk}</td><td>${p.pf}</td><td>${p.min}</td></tr>`;
+  const box=d.box||[];
+  const ck=viewClock(d);
+  const inPlay=!d.done&&!d.needLineup&&box.some(p=>p.on)&&!(ck&&ck.rem<=0);
+  let rows;
+  if(inPlay){
+    const on=box.filter(p=>p.on),bench=box.filter(p=>!p.on);
+    rows=`<tr class="grp"><td colspan="10">IN THE GAME</td></tr>`+on.map((p,i)=>row(p,"oc"+(i===0?" f":"")+(i===on.length-1?" l":""))).join("")+(bench.length?`<tr class="grp b"><td colspan="10">BENCH</td></tr>`:"")+bench.map(p=>row(p)).join("");
+  }else rows=box.map(p=>row(p)).join("");
   const tot={};["pts","ast","to","stl","reb","blk","pf"].forEach(k=>tot[k]=(d.box||[]).reduce((a,p)=>a+(p[k]||0),0));
   return viewHdr(d.teamName,`${d.grade?d.grade+" ":""}vs ${d.opp||"Opponent"}`)+`<div class="pad">
   <div class="fin ${d.done?r:""}">${esc(d.teamName)} ${d.us} – ${esc(d.opp||"Opp")} ${d.them}</div>
-  <div class="hint" style="text-align:center;padding:0 0 10px">${d.done?"Final":"<b style='color:#ff2a35'>LIVE</b> · "+plabel(d,d.q)}${ftime(d.updated)?" · updated "+ftime(d.updated):""}</div>
+  <div class="hint" style="text-align:center;padding:0 0 10px">${d.done?"Final":"<b style='color:#ff2a35'>LIVE</b> · "+plabel(d,d.q)+(ck?` · <b id="vclk">${fmtClk(ck.rem)}</b> left${ck.run?"":" (clock stopped)"}`:"")}${ftime(d.updated)?" · updated "+ftime(d.updated):""}</div>
   <div class="tbl"><table><tr><th>#</th><th class="nm">PLAYER</th><th>PTS</th><th>AST</th><th>TO</th><th>STL</th><th>REB</th><th>BLK</th><th>PF</th><th>MIN</th></tr>${rows}
   <tr class="tot"><td></td><td class="nm">TEAM</td><td>${tot.pts}</td><td>${tot.ast}</td><td>${tot.to}</td><td>${tot.stl}</td><td>${tot.reb}</td><td>${tot.blk}</td><td>${tot.pf}</td><td></td></tr></table></div>
-  ${d.done?"":`<div class="hint" style="padding:6px 0">Players on the floor are highlighted. This page updates by itself.</div>`}
+  ${d.done?"":`<div class="hint" style="padding:6px 0">Players in the game are boxed at the top while play is on. The clock and stats update by themselves.</div>`}
   ${foot}</div>`;
 }
 function vVteam(){
