@@ -115,7 +115,19 @@ function defaultState(){
   return {teams:[t],teamId:t.id,games:[],gameId:null,seenHelp:false};
 }
 function load(){try{const r=localStorage.getItem(KEY);if(r){const o=JSON.parse(r);if(o&&o.teams&&o.teams.length)return o;}}catch(e){}return null;}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));canSave=true;}catch(e){canSave=false;}}
+function syncRosters(){
+  // keep unfinished games in step with roster edits (names, numbers, new players)
+  try{S.games.forEach(g=>{
+    if(g.done)return;
+    const t=S.teams.find(x=>x.id===g.teamId);if(!t)return;
+    t.roster.forEach(p=>{
+      const q=g.roster.find(x=>x.id===p.id);
+      if(q){if(q.num!==p.num)q.num=p.num;if(q.name!==p.name)q.name=p.name;}
+      else if(p.num!==""&&p.name)g.roster.push({...p});
+    });
+  });}catch(e){}
+}
+function save(){try{syncRosters();localStorage.setItem(KEY,JSON.stringify(S));canSave=true;}catch(e){canSave=false;}}
 S=load()||defaultState();save();
 
 const team=()=>S.teams.find(t=>t.id===S.teamId)||S.teams[0];
@@ -287,7 +299,7 @@ function vSeason(){
 function vRoster(){
   const t=team();
   return hdr("Team & roster",t.name,"home")+`<div class="pad">
-  <div class="hint" style="padding:0 0 6px">Names show as first name + last initial (Alex Smith → Alex S.) in the app and in summaries. Players are saved only on this phone. Changes apply to new games.</div>
+  <div class="hint" style="padding:0 0 6px">Names show as first name + last initial (Alex Smith → Alex S.) in the app and in summaries. Players are saved only on this phone. Edit any name or number here and it updates the games still in progress too. Finished games keep what they had.</div>
   <label>Team name</label><input data-f="tname" data-live="1" value="${esc(t.name)}">
   <label>Grade / level</label><input data-f="tgrade" data-live="1" value="${esc(t.grade)}">
   <label>Players on the floor at a time</label><select data-f="tfloor">${[3,4,5,6].map(n=>`<option ${n===(t.floor||5)?"selected":""}>${n}</option>`).join("")}</select>
