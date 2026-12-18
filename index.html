@@ -243,6 +243,7 @@ function vGame(){
     <div class="row"><button data-a="undo" ${last?"":"disabled"}>↩ Undo</button><button class="red" data-a="qover">${g.q<4?"Quarter Over":"End Game"}</button><button data-a="box" data-id="${g.id}">Box</button></div></div>`;
 }
 function evText(g,e){
+  if(e.type==="sub"&&e.grp)return g.events.filter(x=>x.grp===e.grp).map(x=>`${pnm(g,x.in)} in for ${pnm(g,x.out)}`).join(" · ");
   if(e.type==="sub")return `${pnm(g,e.in)} in for ${pnm(g,e.out)}`;
   return `${pnm(g,e.pid)} · ${e.stat==="pts"?"+"+e.v+" pt"+(e.v>1?"s":""):LBL[e.stat]}`;
 }
@@ -380,7 +381,7 @@ const A={
       if(o===undefined){g.floor.push(inn);return;}
       const k=g.floor.indexOf(o);if(k<0)return;
       g.floor[k]=inn;
-      const ev={id:uid(),type:"sub",out:o,in:inn,q:g.q,ts:Date.now()+i,t};if(multi)ev.grp=grp;
+      const ev={id:uid(),type:"sub",out:o,in:inn,q:g.q,ts:Date.now()+i,t,grp};
       g.events.push(ev);
     });
     whoIn=[];subOut=[];subIn=[];subMode=false;sel=null;save();closeSheet();render();toast("Lineup updated ("+ins.length+" sub"+(ins.length>1?"s":"")+")");
@@ -415,6 +416,12 @@ const A={
   undo(){
     const g=game(),e=g.events[g.events.length-1];if(!e)return;
     if(e.q!==g.q){toast("Can't undo a previous quarter");return;}
+    if(e.type==="sub"&&e.grp){
+      const grp=g.events.filter(x=>x.grp===e.grp);
+      grp.slice().reverse().forEach(x=>{const j=g.floor.indexOf(x.in);if(j>=0)g.floor[j]=x.out;});
+      g.events=g.events.filter(x=>x.grp!==e.grp);
+      save();render();toast("Undid "+grp.length+" sub"+(grp.length>1?"s":""));return;
+    }
     if(e.type==="sub"){const i=g.floor.indexOf(e.in);if(i>=0)g.floor[i]=e.out;}
     g.events.pop();save();render();toast("Undid: "+evText(g,e));
   },
