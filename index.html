@@ -237,7 +237,7 @@ function vGame(){
   <div class="stats">${statBtn("pts","PTS")}${statBtn("ast","AST")}${statBtn("to","TO")}${statBtn("stl","STL")}${statBtn("reb","REB")}${statBtn("blk","BLK")}${statBtn("pf","FOUL")}<button class="sub ${subMode?"on":""}" data-a="stat" data-s="sub">SUB</button></div>
   <div class="hint">${sel?`Now tap the player for <b>${LBL[sel]}</b>`:subMode?"Tap the player going <b>OUT</b>":"Pick a stat, or tap SUB to make a substitution."}</div>
   <div class="floor">${g.floor.map(id=>{const p=g.roster.find(x=>x.id===id);const t=T[id];return `<button class="pc ${sel?"target":subMode?"subtarget":""}" data-a="pl" data-id="${id}"><div class="top"><span class="num">${esc(p.num)}</span><span class="pts">${t.pts}<small>PTS</small></span></div><div class="nm">${esc(dn(p.name))}</div><div class="mini">A${t.ast} · S${t.stl} · R${t.reb} · B${t.blk} · TO${t.to} · F${t.pf}</div></button>`;}).join("")}</div>
-  ${noEv?`<div class="row" style="padding:10px 14px 0;max-width:640px;margin:0 auto"><button class="ghost" data-a="fixlineup">Fix lineup</button></div>`:""}
+  <div class="row" style="padding:10px 14px 0;max-width:640px;margin:0 auto"><button class="red" data-a="whosin">Who's In</button>${noEv?`<button class="ghost" data-a="fixlineup">Fix lineup</button>`:""}</div>
   <div class="pad" style="padding-top:0"></div>
   <div class="bar"><div class="last">${last?"Last: "+esc(evText(g,last)):"&nbsp;"}</div>
     <div class="row"><button data-a="undo" ${last?"":"disabled"}>↩ Undo</button><button class="red" data-a="qover">${g.q<4?"Quarter Over":"End Game"}</button><button data-a="box" data-id="${g.id}">Box</button></div></div>`;
@@ -323,6 +323,11 @@ function vBackup(){
   </div>`;
 }
 
+let whoIn=[];
+function openWhoSheet(g){
+  const size=g.floorSize||5,n=whoIn.length,changed=whoIn.some(id=>!g.floor.includes(id));
+  openSheet(`<h2>Who's in the game?</h2><div class="cnt">Tap the ${size} players on the floor right now. Selected: <b>${n}/${size}</b></div><div class="grid pick">${g.roster.slice().sort(byNum).map(p=>{const on=whoIn.includes(p.id);return `<button class="${on?"on":""}" data-a="whotog" data-id="${p.id}"><b>${esc(p.num)}</b><span>${esc(dn(p.name))}${on?" ✓":""}</span></button>`;}).join("")}</div><div class="row" style="margin-top:12px"><button class="ghost" data-a="close">Cancel</button><button class="red" data-a="whogo" ${n===size&&changed?"":"disabled"}>Update lineup</button></div>`);
+}
 function render(){
   const v={home:vHome,lineup:vLineup,game:vGame,box:vBox,season:vSeason,roster:vRoster,backup:vBackup}[view]||vHome;
   const y=window.scrollY;
@@ -355,6 +360,30 @@ const A={
     g.floor=pick.slice();g.qStart[g.q]=pick.slice();g.needLineup=false;
     if(lineupFix||!g.cu[g.q]){g.clock={el:0,run:null};}
     lineupFix=false;save();view="game";render();window.scrollTo(0,0);
+  },
+  whosin(){const g=game();if(!g||g.done||(typeof isHelper==="function"&&isHelper(g)))return;whoIn=g.floor.slice();openWhoSheet(g);},
+  whotog(d){
+    const g=game(),size=g.floorSize||5,i=whoIn.indexOf(d.id);
+    if(i>=0)whoIn.splice(i,1);
+    else if(whoIn.length<size)whoIn.push(d.id);
+    else toast("Already "+size+" picked. Tap one to take it off.");
+    openWhoSheet(g);
+  },
+  whogo(){
+    const g=game(),size=g.floorSize||5;if(whoIn.length!==size)return;
+    const outs=g.floor.filter(id=>!whoIn.includes(id)).map(id=>g.roster.find(p=>p.id===id)).filter(Boolean).sort(byNum).map(p=>p.id);
+    const ins=whoIn.filter(id=>!g.floor.includes(id)).map(id=>g.roster.find(p=>p.id===id)).filter(Boolean).sort(byNum).map(p=>p.id);
+    if(!ins.length){closeSheet();return;}
+    const grp=uid(),t=Math.min(typeof perLen==="function"?perLen(g,g.q):QLEN,Math.round(elapsedMs(g)/1000)),multi=typeof perLen==="function";
+    ins.forEach((inn,i)=>{
+      const o=outs[i];
+      if(o===undefined){g.floor.push(inn);return;}
+      const k=g.floor.indexOf(o);if(k<0)return;
+      g.floor[k]=inn;
+      const ev={id:uid(),type:"sub",out:o,in:inn,q:g.q,ts:Date.now()+i,t};if(multi)ev.grp=grp;
+      g.events.push(ev);
+    });
+    whoIn=[];subOut=[];subIn=[];subMode=false;sel=null;save();closeSheet();render();toast("Lineup updated ("+ins.length+" sub"+(ins.length>1?"s":"")+")");
   },
   fixlineup(){const g=game();pick=g.floor.slice();lineupFix=true;g.needLineup=true;view="lineup";render();},
   stat(d){if(d.s==="sub"){subMode=!subMode;sel=null;}else{sel=(sel===d.s)?null:d.s;subMode=false;}render();},
