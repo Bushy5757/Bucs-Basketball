@@ -549,8 +549,8 @@ const A={
       if(i>=0)subOut.splice(i,1);
       else{
         const bench=g.roster.filter(p=>!g.floor.includes(p.id)).length;
-        if(!bench){toast("No one on the bench");return;}
-        if(subOut.length>=bench){toast("Only "+bench+" on the bench");return;}
+        if(!bench){toast("No one on the bench to come in");return;}
+        if(subOut.length>=bench){toast("Only "+bench+" on the bench, so only "+bench+" can go out. To set a different five, tap Who's In.");return;}
         subOut.push(d.id);
       }
       render();
