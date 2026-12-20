@@ -113,6 +113,8 @@ const LBL={pts:"Points",ast:"Assist",to:"Turnover",stl:"Steal",reb:"Rebound",blk
 const periods=g=>g.periods||4;
 const perLen=(g,q)=>((q<=periods(g)?(g.plen||7):((g.ot&&g.ot[q-periods(g)-1])||3))*60);
 const plabel=(g,q)=>q>periods(g)?"OT"+(q-periods(g)):(g.fmt==="h"?"H":"Q")+q;
+const ORD=["","1st","2nd","3rd","4th","5th","6th"];
+const pfull=(g,q)=>q>periods(g)?"Overtime "+(q-periods(g)):(ORD[q]||q+"th")+" "+(g.fmt==="h"?"Half":"Quarter");
 const pword=g=>g.fmt==="h"?"Half":"Quarter";
 const DEF_HELPER=["ast","to","stl","reb","blk"];
 const defaultAssign=()=>({pts:"me",ast:"me",to:"me",stl:"me",reb:"me",blk:"me",pf:"me"});
@@ -330,7 +332,7 @@ function vGame(){
   const hp=isHelper(g);
   const lab=plabel(g,g.q);
   if(g.needLineup){
-    if(hp)return hdr(g.teamName,`HELPER · vs ${g.opp||"Opponent"}`)+`<div class="pad"><div class="help"><b>Waiting for the scorekeeper…</b><br>They're picking the lineup for ${lab}. This screen updates by itself.</div><button class="big" data-a="box" data-id="${g.id}">View Box Score</button><button class="big ghost" data-a="go" data-v="home">Leave</button></div>`;
+    if(hp)return hdr(g.teamName,`HELPER · vs ${g.opp||"Opponent"}`)+`<div class="pad"><div class="help"><b>${g.q>1?(g.q-1===periods(g)/2&&g.fmt!=="h"?"Halftime":"End of "+pfull(g,g.q-1)):"Waiting"} · waiting for the scorekeeper…</b><br>They're picking the lineup for ${pfull(g,g.q)}. This screen updates by itself.</div><button class="big" data-a="box" data-id="${g.id}">View Box Score</button><button class="big ghost" data-a="go" data-v="home">Leave</button></div>`;
     view="lineup";pick=[];return vLineup();
   }
   const T=totals(g),us=usScore(g);
@@ -343,7 +345,7 @@ function vGame(){
   const collab=isOwner(g)&&g.cloud.collab;
   const lastP=g.q>=periods(g);
   const hint=sel?`Now tap the player for <b>${LBL[sel]}</b>`:subMode?`Tap each player going <b>OUT</b>${subOut.length?` · ${subOut.length} selected`:""}`:hp?(mine.length?`You're covering: <b>${mine.map(k=>SH[k]).join(", ")}</b>`:"The scorekeeper hasn't given you any stats yet."):"Pick a stat, or tap SUB to make a substitution.";
-  return hdr(g.teamName,`${tag}${g.grade?g.grade+" ":""}vs ${g.opp||"Opponent"}`)+`
+  return hdr(g.teamName,`${tag}${g.grade?g.grade+" ":""}vs ${g.opp||"Opponent"} · ${pfull(g,g.q)}`)+`
   <div class="score">
     <div class="us"><small>${esc(g.teamName.toUpperCase())}</small><div class="n">${us}</div></div>
     <div class="op"><small>${esc((g.opp||"OPPONENT").toUpperCase())}</small><div class="n">${g.oppScore||0}</div>
@@ -861,20 +863,71 @@ function listen(g0){
       save();
       if((view==="game"||view==="box")&&(S.gameId===g.id||boxId===g.id))render();
     }).catch(()=>{});
-  },()=>{}));
+  },()=>relisten(gid)));
   if(c.role==="helper"){
     un.push(gref.onSnapshot(s=>{
       const g=G();if(!g||!g.cloud)return;
-      if(!s.exists){g.cloud.gone=true;save(true);toast("The scorekeeper stopped sharing this game");return;}
-      applyMeta(g,s.data());
-      if(sel&&!myStats(g).includes(sel))sel=null;
+      if(!s.exists){
+        // a phone waking from sleep can report "missing" from its cache; only believe the server
+        if(s.metadata&&s.metadata.fromCache)return;
+        gref.get({source:"server"}).then(x=>{
+          if(x.exists)return;
+          const gg=G();if(!gg||!gg.cloud)return;
+          gg.cloud.gone=true;save(true);toast("The scorekeeper stopped sharing this game");if(view==="game")render();
+        }).catch(()=>{});
+        return;
+      }
+      helperApply(g,s.data());
       if(g.done&&view==="game"&&S.gameId===g.id){boxId=g.id;view="box";}
       save(true);
       if(view==="game"||view==="box")render();
-    },()=>{}));
+    },()=>relisten(gid)));
   }
   subs[gid]=()=>un.forEach(u=>{try{u();}catch(e){}});
 }
+function helperApply(g,d){
+  const moved=g.q!==(d.q||1)||g.needLineup!==!!d.needLineup;
+  applyMeta(g,d);
+  if(moved){sel=null;subMode=false;subOut=[];subIn=[];closeSheet();}
+  if(sel&&!myStats(g).includes(sel))sel=null;
+}
+let relT={};
+function relisten(gid){
+  // a dropped connection ends a listener for good, so start a fresh one a moment later
+  if(relT[gid])return;
+  relT[gid]=setTimeout(()=>{
+    delete relT[gid];
+    const g=S.games.find(x=>x.id===gid);
+    if(!g||!g.cloud||g.cloud.off||g.cloud.gone)return;
+    if(subs[gid]){try{subs[gid]();}catch(e){}delete subs[gid];}
+    listen(g);
+  },3000);
+}
+async function catchUp(){
+  // after sleep or lost signal: restart listeners and pull the latest game state right away
+  if(!fbInit())return;
+  for(const g of S.games.slice()){
+    const c=g.cloud;if(!c||c.off||c.gone)continue;
+    const live=c.role==="helper"?!g.done:c.collab;if(!live)continue;
+    if(subs[g.id]){try{subs[g.id]();}catch(e){}delete subs[g.id];}
+    listen(g);
+    if(c.role==="helper"){
+      try{
+        const x=await fs.collection("games").doc(c.gid).get({source:"server"});
+        const gg=S.games.find(y=>y.id===g.id);
+        if(x.exists&&gg){helperApply(gg,x.data());save(true);if(view==="game"||view==="box")render();}
+      }catch(e){}
+    }
+  }
+}
+setInterval(()=>{
+  if(document.hidden||navigator.onLine===false)return;
+  const g=S.games.find(x=>x.cloud&&x.cloud.role==="helper"&&!x.cloud.gone&&!x.done);
+  if(g&&S.gameId===g.id&&(view==="game"||view==="box"))catchUp();
+},20000);
+window.addEventListener("online",()=>{catchUp();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)catchUp();});
+window.addEventListener("pageshow",()=>{catchUp();});
 function resumeListeners(){
   S.games.forEach(g=>{const c=g.cloud;if(c&&!c.off&&!c.gone&&(c.role==="helper"?!g.done:c.collab))listen(g);});
 }
@@ -937,7 +990,7 @@ async function joinGame(gid,code){
   if(!s.exists)throw new Error("Game not found");
   const d=s.data();
   const old=S.games.find(x=>x.cloud&&x.cloud.gid===gid&&x.cloud.role==="helper");
-  if(old){listen(old);return old;}
+  if(old){old.cloud.gone=false;applyMeta(old,d);save(true);listen(old);return old;}
   const g={id:newId(8),teamId:"__helper",teamName:d.teamName,grade:d.grade||"",date:d.date,opp:d.opp||"",oppScore:d.them||0,q:d.q||1,floorSize:d.floorSize||5,
     roster:(d.roster||[]).map(p=>({id:p.id,num:p.n,name:p.nm})),floor:d.floorIds||[],qStart:d.qStart||{},events:[],clock:{el:0,run:null},cu:{},
     needLineup:!!d.needLineup,done:!!d.done,cloud:{gid:gid,role:"helper",ev:{}},fmt:d.fmt||"q",periods:d.periods||4,plen:d.plen||7,ot:d.ot||[],assign:d.assign||null};
