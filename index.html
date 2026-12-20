@@ -169,6 +169,24 @@ function refreshFromStore(){
   const cur=readStore();
   if(cur&&cur.teams&&cur.teams.length&&(cur.rev||0)>(S.rev||0)){S=cur;render();}
 }
+function repairIds(){
+  // two players sharing one ID would behave as one button on the lineup screens; give the later one a new ID
+  let fixed=0;
+  const fixRoster=(roster,floor)=>{
+    const seen=new Set();
+    (roster||[]).forEach(p=>{
+      if(!p)return;
+      if(seen.has(p.id)){
+        const nid=uid();
+        if(floor){const i=floor.indexOf(p.id),j=floor.indexOf(p.id,i+1);if(j>=0)floor[j]=nid;}
+        p.id=nid;fixed++;
+      }
+      seen.add(p.id);
+    });
+  };
+  try{S.teams.forEach(t=>fixRoster(t.roster));S.games.forEach(g=>fixRoster(g.roster,g.floor));}catch(e){}
+  return fixed;
+}
 function mergeBeta(){
   // bring in teams and games saved by the old beta version on this phone (adds only; never deletes)
   let b=null;try{b=JSON.parse(localStorage.getItem(BETAKEY)||"null");}catch(e){}
@@ -200,6 +218,7 @@ function mergeBeta(){
     S=defaultState();
     if(!raw)save(true);
   }
+  try{if(repairIds())save(true);}catch(e){}
   try{if(!localStorage.getItem("bb_beta_merged")){const n=mergeBeta();localStorage.setItem("bb_beta_merged","1");if(n)save(true);}}catch(e){}
 }
 

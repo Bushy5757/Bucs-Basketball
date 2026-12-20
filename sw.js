@@ -1,5 +1,5 @@
 // Offline cache for Bucs Basketball Stats. Bump VERSION when the app changes.
-const VERSION="bucs-stats-v8";
+const VERSION="bucs-stats-v9";
 const FILES=["./","index.html","manifest.webmanifest","icon-192.png","icon-512.png","vendor/firebase-app-compat.js","vendor/firebase-auth-compat.js","vendor/firebase-firestore-compat.js"];
 // always ask the server for a fresh copy (skip the browser's own short-term cache) so updates show up quickly
 const fresh=u=>fetch(new Request(u,{cache:"reload"}));
